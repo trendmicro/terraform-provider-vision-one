@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"terraform-provider-vision-one/internal/trendmicro"
-	cam "terraform-provider-vision-one/internal/trendmicro/cloud_account_management"
-	"terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/api"
-	"terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/resources/config"
+	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro"
+	cam "github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management"
+	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/api"
+	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/resources/config"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -48,6 +48,7 @@ type serviceAccountIntegrationResourceModel struct {
 	CentralManagementProjectIDOrg    types.String `tfsdk:"central_management_project_id_in_org"`
 	ExcludeFreeTrialProjects         types.Bool   `tfsdk:"exclude_free_trial_projects"`
 	ExcludeProjects                  types.List   `tfsdk:"exclude_projects"`
+	PrimaryOnly                      types.Bool   `tfsdk:"primary_only"`
 
 	// Role Configuration
 	Roles               types.List `tfsdk:"roles"`
@@ -153,6 +154,10 @@ func (r *ServiceAccountIntegration) Schema(_ context.Context, _ resource.SchemaR
 				MarkdownDescription: "List of project IDs to exclude from IAM bindings. Only applies when using central_management_project_id_in_folder or central_management_project_id_in_org.",
 				Optional:            true,
 			},
+			"primary_only": schema.BoolAttribute{
+				MarkdownDescription: "If true, the integration manages project-level IAM only on the primary project (the project where the service account is created) instead of every project under the folder or organization. Projects under the folder or organization are not enumerated; `roles` and `primary_project_roles` are bound only on the primary project, and `bound_projects` / `bound_project_numbers` contain only the primary project. `node_scan_roles` are still granted once at the folder or organization node. Requires central_management_project_id_in_folder or central_management_project_id_in_org, and the primary project must be under that folder or organization and not excluded by exclude_projects or exclude_free_trial_projects. Changing this updates the resource in place without recreating the service account or key: switching to true removes the IAM bindings and replicated custom roles this resource manages in the other projects, and switching back to false restores them. Defaults to false.",
+				Optional:            true,
+			},
 
 			// ===== Role Configuration =====
 			"roles": schema.ListAttribute{
@@ -224,7 +229,7 @@ func (r *ServiceAccountIntegration) Schema(_ context.Context, _ resource.SchemaR
 			},
 			"bound_projects": schema.ListAttribute{
 				ElementType:         types.StringType,
-				MarkdownDescription: "List of project IDs in scope for this service account. Project discovery and IAM binding checks run on every plan, so newly created projects are added, deleted or excluded projects are removed, and missing bindings trigger an update to restore the configured roles.",
+				MarkdownDescription: "List of project IDs in scope for this service account. Project discovery and IAM binding checks run on every plan, so newly created projects are added, deleted or excluded projects are removed, and missing bindings trigger an update to restore the configured roles. When primary_only is true, this is the set of projects the integration manages, which is only the primary project; resources created from this list for other projects are removed from the plan.",
 				Computed:            true,
 			},
 			"bound_project_numbers": schema.ListAttribute{
@@ -266,6 +271,47 @@ func (r *ServiceAccountIntegration) Configure(ctx context.Context, req resource.
 
 	r.client = &api.CamClient{
 		Client: client.WithTimeout(cam.CAMAPITimeout),
+	}
+}
+
+func (r *ServiceAccountIntegration) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var cfg serviceAccountIntegrationResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() || !cfg.PrimaryOnly.ValueBool() {
+		return
+	}
+	if cfg.CentralManagementProjectIDFolder.IsUnknown() || cfg.CentralManagementProjectIDOrg.IsUnknown() {
+		return
+	}
+
+	primaryProjectID := cfg.CentralManagementProjectIDFolder
+	if primaryProjectID.IsNull() {
+		primaryProjectID = cfg.CentralManagementProjectIDOrg
+	}
+	if primaryProjectID.IsNull() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("primary_only"),
+			"primary_only requires folder or organization mode",
+			"primary_only can only be set together with central_management_project_id_in_folder or central_management_project_id_in_org. "+
+				"A single-project integration already manages only its own project.",
+		)
+		return
+	}
+	if !cfg.ProjectID.IsNull() {
+		primaryProjectID = cfg.ProjectID
+	}
+	if primaryProjectID.IsUnknown() || cfg.ExcludeProjects.IsNull() || hasUnknownString(cfg.ExcludeProjects) {
+		return
+	}
+	var excludeList []string
+	resp.Diagnostics.Append(cfg.ExcludeProjects.ElementsAs(ctx, &excludeList, false)...)
+	if slices.Contains(excludeList, primaryProjectID.ValueString()) {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("exclude_projects"),
+			"Primary project is excluded",
+			fmt.Sprintf("exclude_projects contains the primary project %s. With primary_only, the primary project is the only project that receives "+
+				"project-level IAM bindings, so it cannot be excluded.", primaryProjectID.ValueString()),
+		)
 	}
 }
 
@@ -328,6 +374,18 @@ func (r *ServiceAccountIntegration) Create(ctx context.Context, req resource.Cre
 	projectID := gcpClients.ProjectID
 
 	plan.ProjectID = types.StringValue(projectID)
+
+	// Resolve the scope before creating the service account so an invalid scope does not leave one behind.
+	targetProjects, err := r.effectiveTargetProjects(ctx, gcpClients, &plan, projectID)
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"[Service Account Key][Create] Failed to discover target projects",
+			fmt.Sprintf("Error discovering projects: %s", err.Error()),
+		)
+		return
+	}
+
+	tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Create] Discovered %d target projects", len(targetProjects)))
 
 	tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Create] Creating service account in project: %s", projectID))
 
@@ -399,17 +457,6 @@ func (r *ServiceAccountIntegration) Create(ctx context.Context, req resource.Cre
 	}
 
 	tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Create] Binding %d role(s) to service account", len(roleNames)))
-
-	targetProjects, err := r.discoverTargetProjects(ctx, gcpClients, &plan, projectID)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"[Service Account Key][Create] Failed to discover target projects",
-			fmt.Sprintf("Error discovering projects: %s", err.Error()),
-		)
-		return
-	}
-
-	tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Create] Discovered %d target projects", len(targetProjects)))
 
 	member := fmt.Sprintf("serviceAccount:%s", sa.Email)
 
@@ -939,7 +986,7 @@ func (r *ServiceAccountIntegration) ModifyPlan(ctx context.Context, req resource
 
 	// Update rediscovers once these are known.
 	if plan.CentralManagementProjectIDFolder.IsUnknown() || plan.CentralManagementProjectIDOrg.IsUnknown() ||
-		plan.ExcludeFreeTrialProjects.IsUnknown() || plan.ExcludeProjects.IsUnknown() {
+		plan.ExcludeFreeTrialProjects.IsUnknown() || plan.ExcludeProjects.IsUnknown() || plan.PrimaryOnly.IsUnknown() {
 		return
 	}
 	for _, excluded := range plan.ExcludeProjects.Elements() {
@@ -1135,7 +1182,7 @@ func (r *ServiceAccountIntegration) reconcileBoundProjects(
 	gcpClients *api.GCPClients,
 	plan, state *serviceAccountIntegrationResourceModel,
 ) (projects, numbers []string, err error) {
-	discovered, err := r.discoverTargetProjects(ctx, gcpClients, plan, state.ProjectID.ValueString())
+	discovered, err := r.effectiveTargetProjects(ctx, gcpClients, plan, state.ProjectID.ValueString())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1491,6 +1538,9 @@ func (r *ServiceAccountIntegration) Update(ctx context.Context, req resource.Upd
 				sem <- struct{}{}        // acquire slot
 				defer func() { <-sem }() // release slot
 				r.removeProjectRoleBindings(ctx, gcpClients, projID, member, roleNames, primaryRoleNames, primaryProjectID)
+				if plan.PrimaryOnly.ValueBool() {
+					deleteReplicatedCustomRoles(ctx, gcpClients, projID, roleNames)
+				}
 			}(proj)
 		}
 		// Re-granting every target project also restores bindings removed outside Terraform.
@@ -1642,7 +1692,7 @@ func (r *ServiceAccountIntegration) Delete(ctx context.Context, req resource.Del
 	}
 
 	tflog.Debug(ctx, "[Service Account Key][Delete] Rediscovering target projects for complete IAM cleanup")
-	currentTargetProjects, err := r.discoverTargetProjects(ctx, gcpClients, &state, state.ProjectID.ValueString())
+	currentTargetProjects, err := r.effectiveTargetProjects(ctx, gcpClients, &state, state.ProjectID.ValueString())
 	if err != nil {
 		// If rediscovery fails, fall back to using bound_projects from state
 		tflog.Warn(ctx, fmt.Sprintf("[Service Account Key][Delete] Failed to rediscover target projects, falling back to bound_projects from state: %s", err.Error()))
@@ -1723,19 +1773,7 @@ func (r *ServiceAccountIntegration) Delete(ctx context.Context, req resource.Del
 							sem <- struct{}{}        // acquire slot
 							defer func() { <-sem }() // release slot
 
-							replicatedRoleName := fmt.Sprintf("projects/%s/roles/%s", projID, rID)
-							tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Delete] Attempting to delete replicated custom role: %s", replicatedRoleName))
-
-							_, deleteErr := gcpClients.IAMClient.Projects.Roles.Delete(replicatedRoleName).Context(ctx).Do()
-							if deleteErr != nil {
-								if strings.Contains(deleteErr.Error(), "404") || strings.Contains(deleteErr.Error(), "not found") {
-									tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Delete] Replicated custom role already deleted: %s", replicatedRoleName))
-								} else {
-									tflog.Warn(ctx, fmt.Sprintf("[Service Account Key][Delete] Failed to delete replicated custom role %s: %s", replicatedRoleName, deleteErr.Error()))
-								}
-							} else {
-								tflog.Info(ctx, fmt.Sprintf("[Service Account Key][Delete] Successfully deleted replicated custom role: %s", replicatedRoleName))
-							}
+							deleteReplicatedCustomRole(ctx, gcpClients, fmt.Sprintf("projects/%s/roles/%s", projID, rID))
 						}(projectID, roleID)
 					}
 				}
@@ -1786,7 +1824,117 @@ func (r *ServiceAccountIntegration) Delete(ctx context.Context, req resource.Del
 	tflog.Info(ctx, fmt.Sprintf("[Service Account Key][Delete] Successfully deleted service account key resource: %s", state.ServiceAccountEmail.ValueString()))
 }
 
+// deleteReplicatedCustomRoles deletes the copies of project-scoped custom roles that were replicated into projID.
+func deleteReplicatedCustomRoles(ctx context.Context, gcpClients *api.GCPClients, projID string, roleNames []string) {
+	for _, roleName := range roleNames {
+		if replicatedRoleName := projectRoleNameForProject(roleName, projID); replicatedRoleName != roleName {
+			deleteReplicatedCustomRole(ctx, gcpClients, replicatedRoleName)
+		}
+	}
+}
+
+func deleteReplicatedCustomRole(ctx context.Context, gcpClients *api.GCPClients, replicatedRoleName string) {
+	tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Delete] Attempting to delete replicated custom role: %s", replicatedRoleName))
+
+	_, deleteErr := gcpClients.IAMClient.Projects.Roles.Delete(replicatedRoleName).Context(ctx).Do()
+	if deleteErr != nil {
+		if strings.Contains(deleteErr.Error(), "404") || strings.Contains(deleteErr.Error(), "not found") {
+			tflog.Debug(ctx, fmt.Sprintf("[Service Account Key][Delete] Replicated custom role already deleted: %s", replicatedRoleName))
+		} else {
+			tflog.Warn(ctx, fmt.Sprintf("[Service Account Key][Delete] Failed to delete replicated custom role %s: %s", replicatedRoleName, deleteErr.Error()))
+		}
+	} else {
+		tflog.Info(ctx, fmt.Sprintf("[Service Account Key][Delete] Successfully deleted replicated custom role: %s", replicatedRoleName))
+	}
+}
+
 // ===== Helper Functions =====
+
+// effectiveTargetProjects returns the projects whose project-level IAM this integration manages.
+func (r *ServiceAccountIntegration) effectiveTargetProjects(
+	ctx context.Context,
+	gcpClients *api.GCPClients,
+	model *serviceAccountIntegrationResourceModel,
+	primaryProjectID string,
+) ([]string, error) {
+	if !model.PrimaryOnly.ValueBool() {
+		return r.discoverTargetProjects(ctx, gcpClients, model, primaryProjectID)
+	}
+	if err := validatePrimaryOnlyTarget(ctx, gcpClients, model, primaryProjectID); err != nil {
+		return nil, err
+	}
+	return []string{primaryProjectID}, nil
+}
+
+// validatePrimaryOnlyTarget checks that the primary project is one discoverTargetProjects would
+// select, without enumerating the folder or organization.
+func validatePrimaryOnlyTarget(ctx context.Context, gcpClients *api.GCPClients, model *serviceAccountIntegrationResourceModel, primaryProjectID string) error {
+	centralProjectID, scopeType := model.CentralManagementProjectIDOrg.ValueString(), config.PARENT_TYPE_ORGANIZATION
+	if !model.CentralManagementProjectIDFolder.IsNull() {
+		centralProjectID, scopeType = model.CentralManagementProjectIDFolder.ValueString(), config.PARENT_TYPE_FOLDER
+	}
+	if centralProjectID == "" {
+		return fmt.Errorf("primary_only requires central_management_project_id_in_folder or central_management_project_id_in_org")
+	}
+
+	if primaryProjectID != centralProjectID {
+		centralAncestry, err := gcpClients.CRMClient.Projects.GetAncestry(centralProjectID, &cloudresourcemanager.GetAncestryRequest{}).Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("failed to get ancestry for project %s: %w", centralProjectID, err)
+		}
+		var scopeID string
+		for _, ancestor := range centralAncestry.Ancestor {
+			if ancestor.ResourceId.Type == scopeType {
+				scopeID = ancestor.ResourceId.Id
+				break
+			}
+		}
+		if scopeID == "" {
+			return fmt.Errorf("no %s found in ancestry of project %s", scopeType, centralProjectID)
+		}
+
+		primaryAncestry, err := gcpClients.CRMClient.Projects.GetAncestry(primaryProjectID, &cloudresourcemanager.GetAncestryRequest{}).Context(ctx).Do()
+		if err != nil {
+			return fmt.Errorf("failed to get ancestry for primary project %s: %w", primaryProjectID, err)
+		}
+		if !slices.ContainsFunc(primaryAncestry.Ancestor, func(ancestor *cloudresourcemanager.Ancestor) bool {
+			return ancestor.ResourceId.Type == scopeType && ancestor.ResourceId.Id == scopeID
+		}) {
+			return fmt.Errorf("primary project %s is not under %s %s of project %s; with primary_only, project_id must be a project in that %s",
+				primaryProjectID, scopeType, scopeID, centralProjectID, scopeType)
+		}
+	}
+
+	project, err := gcpClients.CRMClient.Projects.Get(primaryProjectID).Context(ctx).Do()
+	if err != nil {
+		return fmt.Errorf("failed to get primary project %s: %w", primaryProjectID, err)
+	}
+	var excludeList []string
+	if !model.ExcludeProjects.IsNull() {
+		if diags := model.ExcludeProjects.ElementsAs(ctx, &excludeList, false); diags.HasError() {
+			return fmt.Errorf("failed to parse exclude_projects list")
+		}
+	}
+	if reason := primaryProjectExclusionReason(project, excludeList, model.ExcludeFreeTrialProjects.ValueBool()); reason != "" {
+		return fmt.Errorf("primary project %s %s, so primary_only would leave the service account without project-level IAM bindings", primaryProjectID, reason)
+	}
+	return nil
+}
+
+// primaryProjectExclusionReason mirrors the filters of discoverTargetProjects for a single project.
+func primaryProjectExclusionReason(project *cloudresourcemanager.Project, excludeList []string, excludeFreeTrial bool) string {
+	switch {
+	case project.LifecycleState != config.LIFECYCLE_STATE_ACTIVE:
+		return fmt.Sprintf("is not active (lifecycle state %s)", project.LifecycleState)
+	case IsSystemProject(project):
+		return "is a system project"
+	case slices.Contains(excludeList, project.ProjectId):
+		return "is listed in exclude_projects"
+	case excludeFreeTrial && IsFreeTrialProject(project):
+		return "is a free trial project excluded by exclude_free_trial_projects"
+	}
+	return ""
+}
 
 // discoverTargetProjects discovers projects for IAM binding based on folder/org scope.
 //
