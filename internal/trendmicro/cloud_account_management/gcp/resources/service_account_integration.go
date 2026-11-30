@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro"
-	cam "github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management"
-	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/api"
-	"github.com/trend-vcs/terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/resources/config"
+	"terraform-provider-vision-one/internal/trendmicro"
+	cam "terraform-provider-vision-one/internal/trendmicro/cloud_account_management"
+	"terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/api"
+	"terraform-provider-vision-one/internal/trendmicro/cloud_account_management/gcp/resources/config"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
