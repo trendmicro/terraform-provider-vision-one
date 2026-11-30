@@ -440,6 +440,97 @@ output "private_key" {
 # }
 ```
 
+### Primary-Only Integration (Core Feature)
+
+Manage project-level IAM only on the primary project, and rely on the primary connector's automatic onboarding to register the projects under the folder or organization. See [Primary-Only Mode](#primary-only-mode).
+
+```terraform
+# Example: GCP Core Feature onboarding with primary_only
+#
+# The service account and its project-level IAM live only in the primary project. Projects under
+# the folder are onboarded to Vision One by the primary connector's automatic onboarding, using the
+# read-only node scan roles granted once at the folder node. No per-project feature resources are
+# created for the member projects.
+
+terraform {
+  required_providers {
+    visionone = {
+      source = "trendmicro/vision-one"
+    }
+  }
+}
+
+provider "visionone" {
+  api_key       = "your-vision-one-api-key"
+  regional_fqdn = "https://api.xdr.trendmicro.com"
+}
+
+resource "visionone_cam_iam_custom_role" "cam_role" {
+  project_id  = "my-management-project"
+  title       = "Vision One CAM Service Account Role"
+  description = "Custom role for Vision One CAM service account in the primary project"
+}
+
+resource "visionone_cam_gcp_scan_role" "scan_role" {
+  project_id      = "my-management-project" # used for GCP authentication
+  organization_id = "123456789012"
+  role_id         = "trend_ai_auto_detect"
+  title           = "Trend Vision One Auto-Detect Scan Role"
+  description     = "Read-only discovery and scanning role bound at the folder node"
+}
+
+resource "time_rotating" "key_rotation" {
+  rotation_days = 90
+}
+
+resource "visionone_cam_service_account_integration" "primary_only" {
+  depends_on = [visionone_cam_iam_custom_role.cam_role, visionone_cam_gcp_scan_role.scan_role, time_rotating.key_rotation]
+
+  central_management_project_id_in_folder = "my-management-project"
+
+  # Bind roles and primary_project_roles only on the primary project; the folder is not enumerated.
+  primary_only = true
+
+  account_id   = "visionone-cam-core-sa"
+  display_name = "Vision One CAM Service Account - Core Feature"
+  description  = "Service account for Core Feature onboarding of the folder"
+
+  roles = [
+    "roles/viewer",
+  ]
+
+  primary_project_roles = [
+    visionone_cam_iam_custom_role.cam_role.name,
+  ]
+
+  # Still granted once at the folder node, so every project under the folder can be discovered and scanned.
+  node_scan_roles = [
+    visionone_cam_gcp_scan_role.scan_role.name,
+    "roles/viewer",
+  ]
+
+  rotation_time = time_rotating.key_rotation.rotation_rfc3339
+}
+
+# bound_projects / bound_project_numbers contain only the primary project.
+resource "visionone_cam_connector_gcp" "primary" {
+  name                      = "CAM GCP Connector - Core Feature"
+  project_number            = visionone_cam_service_account_integration.primary_only.bound_project_numbers[0]
+  service_account_id        = visionone_cam_service_account_integration.primary_only.service_account_unique_id
+  service_account_key       = visionone_cam_service_account_integration.primary_only.private_key
+  is_cam_cloud_asrm_enabled = true
+
+  # Not set by primary_only: enable automatic onboarding so projects under the folder are registered.
+  is_auto_detect_enabled         = true
+  auto_detection_organization_id = "123456789012"
+
+  folder = {
+    id           = "123456789"
+    display_name = "My Folder"
+  }
+}
+```
+
 ## Deployment Modes
 
 ### Single Project Mode
@@ -473,6 +564,29 @@ Use this mode to set up for all projects across your entire GCP organization.
 - Most comprehensive monitoring coverage
 - Centralized management at the organization level
 - Can exclude specific projects (testing, sandbox, etc.)
+
+### Primary-Only Mode
+
+Set `primary_only = true` together with `central_management_project_id_in_folder` or `central_management_project_id_in_org` when the integration only needs to onboard the folder or organization with the Core Feature, and no feature is deployed to the member projects. The default (`false`) keeps the full-scope behavior described above; use it whenever features are deployed to member projects.
+
+With `primary_only = true`:
+- The folder or organization is not enumerated. `roles`, `primary_project_roles`, and the discovery role are bound only on the primary project (`project_id`, or the central management project when `project_id` is not set).
+- `node_scan_roles` are still granted once at the folder or organization node.
+- `bound_projects` and `bound_project_numbers` contain only the primary project; they describe the projects this integration manages, not every project under the node.
+- `project_id`, when set, must be a project under the selected folder or organization. The primary project must not be excluded by `exclude_projects` or `exclude_free_trial_projects`.
+- `primary_only` does not set `is_auto_detect_enabled` on `visionone_cam_connector_gcp`. Enable automatic onboarding on the primary connector, and grant the node scan roles, so the projects under the node are registered with Vision One.
+
+#### Switching an existing integration to primary-only
+
+Changing `primary_only` updates the resource in place; the service account and key are not recreated.
+
+Switching from `false` to `true` narrows the managed scope to the primary project:
+- The IAM bindings and replicated project-scoped custom roles this resource manages in the other projects are removed. GCP projects are not deleted.
+- Resources created from `bound_projects` or `bound_project_numbers` (for example with `for_each`) for the other projects are removed from the plan and destroyed according to their own delete behavior. For example, destroying a `visionone_cam_connector_gcp` removes the project from Vision One, and destroying a `visionone_cam_enable_api_services` disables only the APIs that resource enabled.
+- Destroying a `visionone_cam_gcp_project_migration` or `visionone_cam_legacy_cleanup_*` resource only removes it from the state; completed migrations and cleanups are not reverted.
+- If automatic onboarding is enabled on the primary connector, later syncs can register the member projects in Vision One again. Automatic onboarding does not enable APIs or create Terraform resources for them.
+
+Review the plan before applying. Switching back to `false` restores full-scope discovery and the IAM bindings in every project under the node.
 
 ## IAM Roles Configuration
 
@@ -609,6 +723,8 @@ Only ONE deployment mode can be used at a time. You must specify exactly one of:
 
 ### Understanding `bound_projects` and `bound_project_numbers` Outputs
 
+With `primary_only = true`, both outputs contain only the primary project.
+
 The `bound_projects` output returns a list of **GCP project IDs** (string identifiers like "my-project-123"), NOT project numbers.
 
 The `bound_project_numbers` output returns a list of **GCP project numbers** (numeric identifiers like "123456789012") in the same order as `bound_projects`. This is useful when you need the numeric project number, for example when creating `visionone_cam_connector_gcp` resources.
@@ -663,16 +779,17 @@ resource "visionone_cam_connector_gcp" "connectors" {
 - `display_name` (String) Display name for the service account. If not specified, defaults to 'Vision One CAM Service Account'.
 - `exclude_free_trial_projects` (Boolean) If true, exclude free trial projects when applying IAM bindings across multiple projects. Only applies when using central_management_project_id_in_folder or central_management_project_id_in_org.
 - `exclude_projects` (List of String) List of project IDs to exclude from IAM bindings. Only applies when using central_management_project_id_in_folder or central_management_project_id_in_org.
-- `node_scan_roles` (List of String) List of IAM role resource names to grant once at the folder or organization node for read-only discovery and scanning. Projects under the node, including projects created later, inherit these roles through IAM, so no per-project scan binding is required. Typically the organization-level scan custom role plus the predefined roles/viewer (a basic role cannot be inlined into a custom role, so it must be granted separately). Only applies in folder or organization mode (central_management_project_id_in_folder or central_management_project_id_in_org); ignored for single-project integrations.
+- `node_scan_roles` (List of String) List of IAM role resource names to grant once at the folder or organization node for read-only discovery and scanning. Projects under the node, including projects created later, inherit these roles through IAM, so no per-project scan binding is required. Typically the organization-level scan custom role plus the predefined roles/viewer (a basic role cannot be inlined into a custom role, so it must be granted separately). Only applies in folder or organization mode (central_management_project_id_in_folder or central_management_project_id_in_org); ignored for single-project integrations. Changing this reconciles the node grants in place (e.g. enabling auto-detect after onboarding) without recreating the service account.
+- `primary_only` (Boolean) If true, the integration manages project-level IAM only on the primary project (the project where the service account is created) instead of every project under the folder or organization. Projects under the folder or organization are not enumerated; `roles` and `primary_project_roles` are bound only on the primary project, and `bound_projects` / `bound_project_numbers` contain only the primary project. `node_scan_roles` are still granted once at the folder or organization node. Requires central_management_project_id_in_folder or central_management_project_id_in_org, and the primary project must be under that folder or organization and not excluded by exclude_projects or exclude_free_trial_projects. Changing this updates the resource in place without recreating the service account or key: switching to true removes the IAM bindings and replicated custom roles this resource manages in the other projects, and switching back to false restores them. Defaults to false.
 - `primary_project_roles` (List of String) List of IAM role resource names to bind ONLY to the primary project (the service account's home project). These roles will NOT be replicated to sub-projects. Typically used for roles containing elevated permissions such as service account key management (e.g., iam.serviceAccountKeys.create/delete, iam.serviceAccounts.getAccessToken).
 - `project_id` (String) The GCP project where the service account will be created. Defaults to provider project configuration.
 - `rotation_time` (String) RFC3339 timestamp from time_rotating resource to trigger key rotation. When this value changes, the old key is deleted and a new key is created. Use with time_rotating resource's rotation_rfc3339 output.
 
 ### Read-Only
 
-- `bound_project_numbers` (List of String) List of project numbers corresponding to bound_projects, in the same order.
-- `bound_projects` (List of String) List of project IDs in scope for this service account. Project discovery and IAM binding checks run on every plan, so newly created projects are added, deleted or excluded projects are removed, and missing bindings trigger an update to restore the configured roles.
 - `binding_reconciliation_revision` (Number) Provider-managed revision that triggers IAM binding reconciliation when a configured binding is missing.
+- `bound_project_numbers` (List of String) List of project numbers corresponding to bound_projects, in the same order.
+- `bound_projects` (List of String) List of project IDs in scope for this service account. Project discovery and IAM binding checks run on every plan, so newly created projects are added, deleted or excluded projects are removed, and missing bindings trigger an update to restore the configured roles. When primary_only is true, this is the set of projects the integration manages, which is only the primary project; resources created from this list for other projects are removed from the plan.
 - `key_name` (String) The resource name of the service account key.
 - `node_scan_binding_resource` (String) The folder or organization resource (folders/{id} or organizations/{id}) where the node scan roles were granted. Set when central_management_project_id_in_folder or central_management_project_id_in_org is used together with node_scan_roles.
 - `private_key` (String, Sensitive) The private key in JSON format, base64 encoded. This is sensitive and should be stored securely.
