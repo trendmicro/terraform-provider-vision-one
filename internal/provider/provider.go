@@ -5,6 +5,13 @@ import (
 	"os"
 
 	"terraform-provider-vision-one/internal/trendmicro"
+	azureavtdacrcleanup "terraform-provider-vision-one/internal/trendmicro/avtd/azure/acrcleanup"
+	azureavtdfunctiontriggers "terraform-provider-vision-one/internal/trendmicro/avtd/azure/functiontriggers"
+	azureavtdpackages "terraform-provider-vision-one/internal/trendmicro/avtd/azure/packages"
+	azureavtdpublish "terraform-provider-vision-one/internal/trendmicro/avtd/azure/publish"
+	azureavtdroledef "terraform-provider-vision-one/internal/trendmicro/avtd/azure/roledef"
+	azureavtdrolewait "terraform-provider-vision-one/internal/trendmicro/avtd/azure/rolewait"
+	azureavtdrotator "terraform-provider-vision-one/internal/trendmicro/avtd/azure/rotator"
 	gcpavtddatasources "terraform-provider-vision-one/internal/trendmicro/avtd/gcp/data-sources"
 	gcpavtdresources "terraform-provider-vision-one/internal/trendmicro/avtd/gcp/resources"
 	awscamdatasources "terraform-provider-vision-one/internal/trendmicro/cloud_account_management/aws/data-sources"
@@ -207,6 +214,18 @@ func (p *TrendMicroProvider) Resources(ctx context.Context) []func() resource.Re
 		gcpresources.NewLegacyCleanupServiceAccount,
 		gcpdspmresources.NewLegacyCleanupDSPMRegion,
 		gcpavtdresources.NewLegacyCleanupAVTDRegion,
+		azureavtdpackages.NewPackageResource,
+
+		azureavtdrolewait.NewRoleWaitResource,
+
+		azureavtdpublish.NewOnedeployResource,
+
+		azureavtdpublish.NewEP1RestartResource,
+		azureavtdfunctiontriggers.NewSyncResource,
+		azureavtdrotator.NewTokenRotatorResource,
+		azureavtdacrcleanup.NewACRCleanupResource,
+		azureavtdroledef.NewRoleDefinitionResource,
+		azureavtdpackages.NewDownloadResource,
 		gcpresources.NewGCPProjectMigrationResource,
 		crmresources.NewReportConfigResource,
 		crmresources.NewAccountScanRulesResource,
