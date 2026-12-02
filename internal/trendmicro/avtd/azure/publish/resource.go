@@ -28,6 +28,9 @@ type OnedeployResource struct {
 	NewPublisher func(functionAppID, environment string) (Publisher, error)
 	// MintSAS returns the blob URL with a read SAS. Injected for tests.
 	MintSAS func(m onedeployModel) (string, error)
+	// HasDeployment reports whether the function app exists and has deployed functions.
+	// Injected for tests.
+	HasDeployment func(ctx context.Context, functionAppID, environment string) (bool, error)
 }
 
 var _ resource.Resource = &OnedeployResource{}
@@ -39,6 +42,7 @@ func NewOnedeployResource() resource.Resource {
 		MintSAS: func(m onedeployModel) (string, error) {
 			return ReadSAS(m.StorageAccountURL.ValueString(), m.StorageAccountName.ValueString(), m.StorageAccountKey.ValueString(), m.Container.ValueString(), m.BlobName.ValueString(), readSASTTL)
 		},
+		HasDeployment: productionHasDeployment,
 	}
 }
 
@@ -97,12 +101,25 @@ func (r *OnedeployResource) Create(ctx context.Context, req resource.CreateReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Read keeps state: a publish is not a durable remote object.
+// Read checks whether the target function app exists and still has deployed
+// functions. If the app was deleted or recreated empty out-of-band, the resource
+// is removed from state so the next apply republishes the package.
 func (r *OnedeployResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m onedeployModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if r.HasDeployment != nil {
+		deployed, err := r.HasDeployment(ctx, m.FunctionAppID.ValueString(), m.environment())
+		if err != nil {
+			resp.Diagnostics.AddError("Onedeploy read failed", fmt.Sprintf("check deployment [%s]: %s", m.FunctionAppName.ValueString(), err.Error()))
+			return
+		}
+		if !deployed {
+			resp.State.RemoveResource(ctx)
+			return
+		}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
