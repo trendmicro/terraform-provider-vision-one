@@ -14,12 +14,21 @@ import (
 // PackageResource is visionone_azure_avtd_package: one function zip, downloaded
 // from source_url (optional), uploaded to blob storage, deleted on destroy.
 // id is the SHA-256 of the local zip, so it changes only with content.
-type PackageResource struct{}
+type PackageResource struct {
+	// NewStore builds a BlobStore for a package resource. Overridden in tests.
+	NewStore func(accountURL, accountName, accountKey, container string) (BlobStore, error)
+}
 
 var _ resource.Resource = &PackageResource{}
 
 // NewPackageResource is registered in provider.go.
-func NewPackageResource() resource.Resource { return &PackageResource{} }
+func NewPackageResource() resource.Resource {
+	return &PackageResource{
+		NewStore: func(accountURL, accountName, accountKey, container string) (BlobStore, error) {
+			return NewAzBlobStore(accountURL, accountName, accountKey, container)
+		},
+	}
+}
 
 type packageModel struct {
 	ID          types.String `tfsdk:"id"`
@@ -83,12 +92,42 @@ func (r *PackageResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Read keeps state; the content ID is recomputed so a local change shows as a diff.
+// Read checks that the blob still exists in Azure Storage and keeps the local
+// content ID in sync. If the blob was deleted out-of-band, the resource is
+// removed from state so the next plan recreates and re-uploads it.
 func (r *PackageResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m packageModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if hasStorageConfig(m) {
+		store, err := r.blobStore(m)
+		if err != nil {
+			resp.Diagnostics.AddError("Package read failed", fmt.Sprintf("storage client: %s", err.Error()))
+			return
+		}
+		_, found, err := store.StoredMD5(ctx, m.BlobName.ValueString())
+		if err != nil {
+			if isContainerNotFound(err) {
+				resp.State.RemoveResource(ctx)
+				return
+			}
+			if isStorageAuthError(err) {
+				// Prior state holds the previous storage_account_key; warn and preserve state
+				// so a key rotation in config can proceed to Update.
+				resp.Diagnostics.AddWarning(
+					"Package remote check skipped",
+					fmt.Sprintf("authentication failed checking blob %s (keeping state so updated credentials can apply): %s", m.BlobName.ValueString(), err.Error()),
+				)
+			} else {
+				resp.Diagnostics.AddError("Package read failed", fmt.Sprintf("check blob %s: %s", m.BlobName.ValueString(), err.Error()))
+				return
+			}
+		} else if !found {
+			resp.State.RemoveResource(ctx)
+			return
+		}
 	}
 	if id, err := ContentID(m.LocalPath.ValueString()); err == nil {
 		m.ID = types.StringValue(id)
@@ -123,7 +162,7 @@ func (r *PackageResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	store, err := NewAzBlobStore(m.AccountURL.ValueString(), m.AccountName.ValueString(), m.AccountKey.ValueString(), m.Container.ValueString())
+	store, err := r.blobStore(m)
 	if err != nil {
 		resp.Diagnostics.AddWarning("Package delete skipped", err.Error())
 		return
@@ -138,9 +177,24 @@ func (r *PackageResource) ImportState(ctx context.Context, req resource.ImportSt
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("blob_name"), req.ID)...)
 }
 
+func hasStorageConfig(m packageModel) bool {
+	return isSetString(m.AccountURL) && isSetString(m.AccountName) && isSetString(m.AccountKey) && isSetString(m.Container) && isSetString(m.BlobName)
+}
+
+func isSetString(s types.String) bool {
+	return !s.IsNull() && !s.IsUnknown() && s.ValueString() != ""
+}
+
+func (r *PackageResource) blobStore(m packageModel) (BlobStore, error) {
+	if r.NewStore != nil {
+		return r.NewStore(m.AccountURL.ValueString(), m.AccountName.ValueString(), m.AccountKey.ValueString(), m.Container.ValueString())
+	}
+	return NewAzBlobStore(m.AccountURL.ValueString(), m.AccountName.ValueString(), m.AccountKey.ValueString(), m.Container.ValueString())
+}
+
 // sync builds the blob store from the resource inputs and runs SyncPackage.
 func (r *PackageResource) sync(ctx context.Context, m *packageModel) error {
-	store, err := NewAzBlobStore(m.AccountURL.ValueString(), m.AccountName.ValueString(), m.AccountKey.ValueString(), m.Container.ValueString())
+	store, err := r.blobStore(*m)
 	if err != nil {
 		return fmt.Errorf("storage client: %w", err)
 	}

@@ -3,10 +3,13 @@ package packages
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
@@ -162,7 +165,7 @@ func (s *AzBlobStore) UploadFile(ctx context.Context, blobName, localPath, conte
 func (s *AzBlobStore) StoredMD5(ctx context.Context, blobName string) (md5 string, found bool, err error) {
 	props, err := s.client.ServiceClient().NewContainerClient(s.container).NewBlobClient(blobName).GetProperties(ctx, nil)
 	if err != nil {
-		if bloberror.HasCode(err, bloberror.BlobNotFound) {
+		if bloberror.HasCode(err, bloberror.BlobNotFound, bloberror.ContainerNotFound) {
 			return "", false, nil
 		}
 		return "", false, err
@@ -171,6 +174,32 @@ func (s *AzBlobStore) StoredMD5(ctx context.Context, blobName string) (md5 strin
 		return "", true, nil
 	}
 	return base64.StdEncoding.EncodeToString(props.ContentMD5), true, nil
+}
+
+// isContainerNotFound reports whether an error indicates the Azure Storage
+// container (or parent blob path) is absent.
+func isContainerNotFound(err error) bool {
+	return bloberror.HasCode(err, bloberror.BlobNotFound, bloberror.ContainerNotFound)
+}
+
+// isStorageAuthError reports whether an error is an Azure Storage authentication
+// or authorization failure (for example, a stale rotated key in prior state).
+func isStorageAuthError(err error) bool {
+	if bloberror.HasCode(
+		err,
+		bloberror.AuthenticationFailed,
+		bloberror.AuthorizationFailure,
+		bloberror.AuthorizationPermissionMismatch,
+		bloberror.InvalidAuthenticationInfo,
+		bloberror.NoAuthenticationInformation,
+	) {
+		return true
+	}
+	var respErr *azcore.ResponseError
+	if errors.As(err, &respErr) {
+		return respErr.StatusCode == http.StatusUnauthorized || respErr.StatusCode == http.StatusForbidden
+	}
+	return false
 }
 
 // DeleteBlob deletes the blob if it exists.
