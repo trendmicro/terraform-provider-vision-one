@@ -104,12 +104,40 @@ func (r *RoleWaitResource) Create(ctx context.Context, req resource.CreateReques
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Read keeps state: the wait is a one-time apply step with no remote object.
+// Read checks whether every awaited custom role is currently visible in the
+// RBAC catalog. If any role is missing (for example after out-of-band deletion),
+// the resource is removed from state so the next apply waits for propagation
+// after recreation.
 func (r *RoleWaitResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m roleWaitModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if r.NewLookup != nil && !m.Scope.IsNull() && !m.Scope.IsUnknown() && m.Scope.ValueString() != "" && !m.Roles.IsNull() && !m.Roles.IsUnknown() {
+		var roles []string
+		resp.Diagnostics.Append(m.Roles.ElementsAs(ctx, &roles, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		if len(roles) > 0 {
+			lookup, err := r.NewLookup(m.Scope.ValueString(), m.environment())
+			if err != nil {
+				resp.Diagnostics.AddError("Role wait read failed", fmt.Sprintf("role lookup setup: %s", err.Error()))
+				return
+			}
+			for _, role := range roles {
+				visible, err := lookup.Visible(ctx, role)
+				if err != nil {
+					resp.Diagnostics.AddError("Role wait read failed", fmt.Sprintf("check role %s: %s", role, err.Error()))
+					return
+				}
+				if !visible {
+					resp.State.RemoveResource(ctx)
+					return
+				}
+			}
+		}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
