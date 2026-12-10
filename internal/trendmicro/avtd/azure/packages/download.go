@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +44,7 @@ func unwrapHTTPTransportErr(err error) error {
 type DownloadResult struct {
 	Written bool // local file was created or replaced
 	Skipped bool // object does not exist at the source URL
+	Cached  bool // skipped GET because remote ETag matched the local file
 }
 
 // DownloadOptions controls retry attempts and delay between attempts.
@@ -60,19 +63,103 @@ var DefaultDownloadOptions = DownloadOptions{
 // downloadClient bounds each request so a stalled link fails instead of hanging.
 var downloadClient = &http.Client{Timeout: 5 * time.Minute}
 
+type verifiedDownload struct {
+	sourceURL string
+	etag      string
+	localMD5  string
+}
+
+// destLocks serializes concurrent downloads targeting the same local destination
+// path (for example multiple subscriptions sharing one working directory in a
+// management-group deployment) so they do not race HEAD/GET/rename or download
+// identical bytes repeatedly. Each entry is a 1-slot semaphore so waiting callers
+// can cancel on ctx.Done().
+//
+// verifiedDownloads caches the last source URL, strong ETag (including S3
+// multipart ETags such as "<hex>-2"), and local file MD5 verified for each
+// destination path in this provider process so sibling subscriptions skip
+// redundant GET requests.
+var (
+	destLocksMu         sync.Mutex
+	destLocks           = map[string]chan struct{}{}
+	verifiedDownloadsMu sync.Mutex
+	verifiedDownloads   = map[string]verifiedDownload{}
+)
+
+func cleanPathKey(destPath string) string {
+	if abs, err := filepath.Abs(destPath); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(destPath)
+}
+
+func semForPath(destPath string) chan struct{} {
+	key := cleanPathKey(destPath)
+	destLocksMu.Lock()
+	defer destLocksMu.Unlock()
+	sem, ok := destLocks[key]
+	if !ok {
+		sem = make(chan struct{}, 1)
+		destLocks[key] = sem
+	}
+	return sem
+}
+
+func acquirePathLock(ctx context.Context, destPath string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sem := semForPath(destPath)
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func getVerifiedDownload(key string) (verifiedDownload, bool) {
+	verifiedDownloadsMu.Lock()
+	defer verifiedDownloadsMu.Unlock()
+	v, ok := verifiedDownloads[key]
+	return v, ok
+}
+
+func setVerifiedDownload(key string, v verifiedDownload) {
+	verifiedDownloadsMu.Lock()
+	defer verifiedDownloadsMu.Unlock()
+	verifiedDownloads[key] = v
+}
+
+func clearVerifiedDownload(key string) {
+	verifiedDownloadsMu.Lock()
+	defer verifiedDownloadsMu.Unlock()
+	delete(verifiedDownloads, key)
+}
+
 // DownloadPackage downloads a package using DefaultDownloadOptions.
 func DownloadPackage(ctx context.Context, sourceURL, destPath string) (DownloadResult, error) {
 	return DownloadPackageWithOptions(ctx, sourceURL, destPath, DefaultDownloadOptions)
 }
 
 // DownloadPackageWithOptions downloads a package from sourceURL to destPath:
-//  1. HEAD the source URL; a missing object is a skip, not an error.
-//  2. GET it to a temp file in the destination directory.
-//  3. Replace the destination only when its MD5 differs (or it does not exist).
+//  1. Serialize concurrent callers targeting the same destPath (respecting ctx cancellation).
+//  2. HEAD the source URL; a missing object is a skip, not an error.
+//  3. Skip GET if the destination file already exists and the source URL, remote
+//     strong ETag, and local MD5 match the entry recorded in verifiedDownloads
+//     by an earlier call in this process.
+//  4. Otherwise GET to a temp file and atomically replace the destination only
+//     when its MD5 differs (or it does not exist), recording the strong ETag.
 //
 // Transient errors are retried up to opts.Attempts times with opts.Backoff between attempts;
 // a 404 on HEAD or context cancellation returns immediately without retrying.
 func DownloadPackageWithOptions(ctx context.Context, sourceURL, destPath string, opts DownloadOptions) (DownloadResult, error) {
+	release, err := acquirePathLock(ctx, destPath)
+	if err != nil {
+		return DownloadResult{}, err
+	}
+	defer release()
+
 	if opts.Attempts < 1 {
 		opts.Attempts = 1
 	}
@@ -104,6 +191,7 @@ func DownloadPackageWithOptions(ctx context.Context, sourceURL, destPath string,
 
 func downloadPackageOnce(ctx context.Context, sourceURL, destPath string) (DownloadResult, error) {
 	safeURL := redactURL(sourceURL)
+	pathKey := cleanPathKey(destPath)
 	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, sourceURL, http.NoBody)
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("head %s: %w", safeURL, unwrapHTTPTransportErr(err))
@@ -114,10 +202,20 @@ func downloadPackageOnce(ctx context.Context, sourceURL, destPath string) (Downl
 	}
 	_ = head.Body.Close()
 	if head.StatusCode == http.StatusNotFound {
+		clearVerifiedDownload(pathKey)
 		return DownloadResult{Skipped: true}, nil
 	}
 	if head.StatusCode != http.StatusOK {
 		return DownloadResult{}, fmt.Errorf("head %s: unexpected status %d", safeURL, head.StatusCode)
+	}
+
+	headETag := strings.TrimSpace(head.Header.Get("ETag"))
+	if isStrongETag(headETag) {
+		if cached, ok := getVerifiedDownload(pathKey); ok && cached.sourceURL == sourceURL && cached.etag == headETag {
+			if localMD5, md5Err := fileMD5(destPath); md5Err == nil && localMD5 == cached.localMD5 {
+				return DownloadResult{Written: false, Cached: true}, nil
+			}
+		}
 	}
 
 	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, http.NoBody)
@@ -152,14 +250,27 @@ func downloadPackageOnce(ctx context.Context, sourceURL, destPath string) (Downl
 	if err != nil {
 		return DownloadResult{}, err
 	}
-	if oldSum, err := fileMD5(destPath); err == nil && oldSum == newSum {
-		return DownloadResult{Written: false}, nil
+	written := false
+	if oldSum, oldErr := fileMD5(destPath); oldErr != nil || oldSum != newSum {
+		if renameErr := os.Rename(tmpPath, destPath); renameErr != nil {
+			return DownloadResult{}, fmt.Errorf("replace %s: %w", destPath, renameErr)
+		}
+		written = true
 	}
 
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return DownloadResult{}, fmt.Errorf("replace %s: %w", destPath, err)
+	respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+	if isStrongETag(respETag) {
+		setVerifiedDownload(pathKey, verifiedDownload{sourceURL: sourceURL, etag: respETag, localMD5: newSum})
+	} else {
+		clearVerifiedDownload(pathKey)
 	}
-	return DownloadResult{Written: true}, nil
+	return DownloadResult{Written: written}, nil
+}
+
+// isStrongETag reports whether etag is a non-empty strong HTTP entity-tag
+// (not weak W/...). S3 multipart ETags like `"<hex>-2"` are strong.
+func isStrongETag(etag string) bool {
+	return etag != "" && !strings.HasPrefix(etag, "W/")
 }
 
 func fileMD5(path string) (string, error) {

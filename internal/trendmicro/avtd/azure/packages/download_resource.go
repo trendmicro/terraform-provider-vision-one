@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 // DownloadResourceOnce downloads one package from sourceURL to destPath. It is
@@ -31,12 +32,26 @@ func downloadContentHash(ctx context.Context, sourceURL, destPath string) (strin
 	if res.Skipped {
 		return "", fmt.Errorf("no object at %s", redactURL(sourceURL))
 	}
+	tflog.Info(ctx, downloadLogMessage(destPath, res))
 	b, err := os.ReadFile(destPath) //nolint:gosec // G304: destPath is the configured local_path
 	if err != nil {
 		return "", err
 	}
 	sum := md5.Sum(b) //nolint:gosec // G401: MD5 used for non-cryptographic zip content_hash tracking
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// downloadLogMessage is the TF_LOG=INFO line for one download: skipped GET via
+// ETag cache, written to disk, or unchanged after GET.
+func downloadLogMessage(destPath string, res DownloadResult) string {
+	switch {
+	case res.Cached:
+		return fmt.Sprintf("[AVTD download] %s: skipped GET (ETag matches local file)", destPath)
+	case res.Written:
+		return fmt.Sprintf("[AVTD download] %s: downloaded (written to disk)", destPath)
+	default:
+		return fmt.Sprintf("[AVTD download] %s: unchanged (GET matched local MD5)", destPath)
+	}
 }
 
 // DownloadResource is visionone_azure_avtd_download: one zip, downloaded once per

@@ -2,7 +2,10 @@ package packages
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -10,6 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
+
+const driftIDPrefix = "drift:"
 
 // PackageResource is visionone_azure_avtd_package: one function zip, downloaded
 // from source_url (optional), uploaded to blob storage, deleted on destroy.
@@ -19,7 +24,10 @@ type PackageResource struct {
 	NewStore func(accountURL, accountName, accountKey, container string) (BlobStore, error)
 }
 
-var _ resource.Resource = &PackageResource{}
+var (
+	_ resource.Resource               = &PackageResource{}
+	_ resource.ResourceWithModifyPlan = &PackageResource{}
+)
 
 // NewPackageResource is registered in provider.go.
 func NewPackageResource() resource.Resource {
@@ -92,9 +100,11 @@ func (r *PackageResource) Create(ctx context.Context, req resource.CreateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
-// Read checks that the blob still exists in Azure Storage and keeps the local
-// content ID in sync. If the blob was deleted out-of-band, the resource is
-// removed from state so the next plan recreates and re-uploads it.
+// Read checks that the blob still exists in Azure Storage with the expected
+// Content-MD5 and keeps the local content ID in sync. If the blob was deleted
+// out-of-band, the resource is removed from state so the next plan recreates
+// and re-uploads it. If the blob's Content-MD5 drifted or is missing, state
+// records the drift so the next apply re-uploads it.
 func (r *PackageResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var m packageModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
@@ -107,7 +117,7 @@ func (r *PackageResource) Read(ctx context.Context, req resource.ReadRequest, re
 			resp.Diagnostics.AddError("Package read failed", fmt.Sprintf("storage client: %s", err.Error()))
 			return
 		}
-		_, found, err := store.StoredMD5(ctx, m.BlobName.ValueString())
+		stored, found, err := store.StoredMD5(ctx, m.BlobName.ValueString())
 		if err != nil {
 			if isContainerNotFound(err) {
 				resp.State.RemoveResource(ctx)
@@ -127,12 +137,70 @@ func (r *PackageResource) Read(ctx context.Context, req resource.ReadRequest, re
 		} else if !found {
 			resp.State.RemoveResource(ctx)
 			return
+		} else if expected, ok := expectedBlobMD5Base64(m); ok && (stored == "" || stored != expected) {
+			if isSetString(m.ContentHash) {
+				m.ContentHash = types.StringValue(storedMD5ToHex(stored))
+			} else {
+				// Keep the confirmed blob in state (so destroy/removal still deletes it)
+				// and mark id with driftIDPrefix so ModifyPlan schedules an Update.
+				m.ID = types.StringValue(driftIDPrefix + storedMD5ToHex(stored))
+				resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+				return
+			}
 		}
 	}
 	if id, err := ContentID(m.LocalPath.ValueString()); err == nil {
 		m.ID = types.StringValue(id)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+// ModifyPlan schedules an in-place Update when Read flagged remote Content-MD5
+// drift on id (used when content_hash is unset), while leaving destroy plans untouched.
+func (r *PackageResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var state, plan packageModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if strings.HasPrefix(state.ID.ValueString(), driftIDPrefix) {
+		plan.ID = types.StringUnknown()
+		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+	}
+}
+
+// expectedBlobMD5Base64 returns the base64 Content-MD5 expected in Azure Storage
+// for m: decoded from m.ContentHash when it holds a 32-char hex MD5, or hashed
+// from m.LocalPath when present on disk. Returns ("", false) when neither is available.
+func expectedBlobMD5Base64(m packageModel) (string, bool) {
+	if isSetString(m.ContentHash) {
+		if raw, err := hex.DecodeString(m.ContentHash.ValueString()); err == nil && len(raw) == 16 {
+			return base64.StdEncoding.EncodeToString(raw), true
+		}
+	}
+	if isSetString(m.LocalPath) {
+		if b64, err := fileMD5Base64(m.LocalPath.ValueString()); err == nil {
+			return b64, true
+		}
+	}
+	return "", false
+}
+
+// storedMD5ToHex converts Azure's base64 Content-MD5 to lowercase hex matching
+// content_hash, or "" if empty/invalid (guaranteeing a mismatch with any 32-char MD5).
+func storedMD5ToHex(storedBase64 string) string {
+	if storedBase64 == "" {
+		return ""
+	}
+	raw, err := base64.StdEncoding.DecodeString(storedBase64)
+	if err != nil || len(raw) != 16 {
+		return ""
+	}
+	return hex.EncodeToString(raw)
 }
 
 // Update re-runs the sync; a changed content ID is the trigger.

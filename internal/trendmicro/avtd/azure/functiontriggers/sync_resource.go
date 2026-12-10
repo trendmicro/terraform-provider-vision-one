@@ -171,6 +171,10 @@ func (r *SyncResource) execute(ctx context.Context, m *syncModel, diags *diag.Di
 	armEP := m.ARMEndpoint.ValueString()
 	suffix := m.HostSuffix.ValueString()
 	sub := m.SubscriptionID.ValueString()
+	prefixCommon := m.PrefixCommon.ValueString()
+	if clearErr := ClearFailureLog(r.FailureDir, sub, prefixCommon); clearErr != nil {
+		diags.AddWarning("Stale function trigger failure log not cleared", clearErr.Error())
+	}
 	disc, err := r.Deps.NewDiscovery(sub, cred, armEP, m.environment())
 	if err != nil {
 		diags.AddError("Discovery client", err.Error())
@@ -183,7 +187,7 @@ func (r *SyncResource) execute(ctx context.Context, m *syncModel, diags *diag.Di
 	}
 	cfg := SyncConfig{
 		Subscription:  sub,
-		PrefixCommon:  m.PrefixCommon.ValueString(),
+		PrefixCommon:  prefixCommon,
 		PrefixSentry:  m.PrefixSentry.ValueString(),
 		PrefixVnet:    m.PrefixVnet.ValueString(),
 		SentryOn:      m.SentryEnabled.ValueBool(),
@@ -206,7 +210,7 @@ func (r *SyncResource) execute(ctx context.Context, m *syncModel, diags *diag.Di
 	m.FailureFile = types.StringValue(out.FailureFile)
 	// Every run writes its full debug log to a file (overwritten each run). Nothing is shown
 	// in the terminal unless a step failed.
-	runFile, err := WriteRunLog(r.FailureDir, sub, m.PrefixCommon.ValueString(), out.LogLines)
+	runFile, err := WriteRunLog(r.FailureDir, sub, prefixCommon, out.LogLines)
 	if err != nil {
 		diags.AddWarning("Function trigger run log not written", err.Error())
 	}
@@ -219,7 +223,7 @@ func (r *SyncResource) execute(ctx context.Context, m *syncModel, diags *diag.Di
 		diags.AddWarning("Function trigger sync failed (recorded, apply continues)", detail)
 		tflog.Warn(ctx, fmt.Sprintf("[AVTD sync] failures recorded to %s", out.FailureFile))
 	}
-	m.ID = types.StringValue(sub + "|" + strings.TrimSpace(m.PrefixCommon.ValueString()))
+	m.ID = types.StringValue(sub + "|" + strings.TrimSpace(prefixCommon))
 	m.AzureEnvironment = types.StringValue(m.environment())
 	return true
 }
