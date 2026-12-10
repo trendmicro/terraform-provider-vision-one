@@ -26,20 +26,42 @@ func FormatFailure(kind, function, rg, prefix, subscription string, at time.Time
 		kind, function, rg, prefix, subscription, at.UTC().Format("2006-01-02 15:04:05 UTC"))
 }
 
-// RecordFailure appends one line to <dir>/<subscription>_<prefix>_sync_failures.log. The
-// header is written once, on the first record. It returns the file path. A failure is
-// recorded, never returned as an error to the apply (current tolerant behaviour).
-func RecordFailure(dir, subscription, prefix, line string) (string, error) {
+// FailureLogPath returns <dir>/<subscription>_<prefix>_sync_failures.log after
+// validating both path components.
+func FailureLogPath(dir, subscription, prefix string) (string, error) {
 	if err := validateLogComponent("subscription", subscription); err != nil {
 		return "", err
 	}
 	if err := validateLogComponent("prefix", prefix); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	return filepath.Join(dir, fmt.Sprintf("%s_%s_sync_failures.log", subscription, prefix)), nil
+}
+
+// ClearFailureLog removes any stale <dir>/<subscription>_<prefix>_sync_failures.log
+// from a previous run so a clean apply does not leave an old failure file behind.
+func ClearFailureLog(dir, subscription, prefix string) error {
+	path, err := FailureLogPath(dir, subscription, prefix)
+	if err != nil {
+		return err
+	}
+	if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+		return rmErr
+	}
+	return nil
+}
+
+// RecordFailure appends one line to <dir>/<subscription>_<prefix>_sync_failures.log. The
+// header is written once, on the first record. It returns the file path. A failure is
+// recorded, never returned as an error to the apply (current tolerant behaviour).
+func RecordFailure(dir, subscription, prefix, line string) (string, error) {
+	path, err := FailureLogPath(dir, subscription, prefix)
+	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%s_%s_sync_failures.log", subscription, prefix))
+	if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
+		return "", mkErr
+	}
 	_, statErr := os.Stat(path)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: path is built from subscription and prefix under FailureDir
 	if err != nil {
