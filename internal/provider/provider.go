@@ -7,6 +7,7 @@ import (
 	"terraform-provider-vision-one/internal/trendmicro"
 	azureavtdacrcleanup "terraform-provider-vision-one/internal/trendmicro/avtd/azure/acrcleanup"
 	azureavtdfunctiontriggers "terraform-provider-vision-one/internal/trendmicro/avtd/azure/functiontriggers"
+	azureavtdlegacyplan "terraform-provider-vision-one/internal/trendmicro/avtd/azure/legacyplan"
 	azureavtdpackages "terraform-provider-vision-one/internal/trendmicro/avtd/azure/packages"
 	azureavtdpublish "terraform-provider-vision-one/internal/trendmicro/avtd/azure/publish"
 	azureavtdroledef "terraform-provider-vision-one/internal/trendmicro/avtd/azure/roledef"
@@ -224,6 +225,7 @@ func (p *TrendMicroProvider) Resources(ctx context.Context) []func() resource.Re
 		azureavtdfunctiontriggers.NewSyncResource,
 		azureavtdrotator.NewTokenRotatorResource,
 		azureavtdacrcleanup.NewACRCleanupResource,
+		azureavtdlegacyplan.NewLegacyPlanCleanupResource,
 		azureavtdroledef.NewRoleDefinitionResource,
 		azureavtdpackages.NewDownloadResource,
 		gcpresources.NewGCPProjectMigrationResource,
