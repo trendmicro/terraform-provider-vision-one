@@ -19,7 +19,6 @@ resource "visionone_cam_enable_api_services" "all_options" {
 
   # List of API services to enable
   # Optional - defaults to required services for Vision One CAM
-  # When not specified, automatically enables these default services:
   # You can override this list if you need additional services:
   services = [
     "iamcredentials.googleapis.com",

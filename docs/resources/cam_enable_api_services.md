@@ -23,9 +23,6 @@ The resource automatically:
   - `cloudfunctions.googleapis.com` - Cloud Functions API
   - `pubsub.googleapis.com` - Cloud Pub/Sub API
   - `secretmanager.googleapis.com` - Secret Manager API
-  - `run.googleapis.com` - Cloud Run API (data security posture management)
-  - `cloudscheduler.googleapis.com` - Cloud Scheduler API (data security posture management)
-  - `eventarc.googleapis.com` - Eventarc API (data security posture management)
 - Supports custom service lists for specific use cases or additional features
 - Validates that services are enabled and available
 - Preserves enabled services when the resource is destroyed (to prevent disruption)
@@ -209,7 +206,6 @@ resource "visionone_cam_enable_api_services" "all_options" {
 
   # List of API services to enable
   # Optional - defaults to required services for Vision One CAM
-  # When not specified, automatically enables these default services:
   # You can override this list if you need additional services:
   services = [
     "iamcredentials.googleapis.com",
