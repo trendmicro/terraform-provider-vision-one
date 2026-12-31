@@ -1,0 +1,33 @@
+# GitHub's native release-notes generator configuration.
+# The existing release workflow owns tags and assets; this config owns note categories.
+
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: '⚠️ Breaking Changes'
+      labels:
+        - breaking-change
+    - title: '🚀 New Features'
+      labels:
+        - feature
+    - title: '✨ Improvements'
+      labels:
+        - enhancement
+    - title: '🐛 Bug Fixes'
+      labels:
+        - bug
+    - title: '🔒 Security'
+      labels:
+        - security
+    - title: '📚 Documentation'
+      labels:
+        - documentation
+    - title: '🔧 Maintenance'
+      labels:
+        - maintenance
+        - dependencies
+    - title: '📦 Other Changes'
+      labels:
+        - '*'

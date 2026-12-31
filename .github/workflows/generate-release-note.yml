@@ -1,0 +1,120 @@
+name: Generate Release Note
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Existing release tag (for example, v1.2.3)'
+        required: true
+        type: string
+      previous_tag_name:
+        description: 'Optional previous tag; GitHub selects it when omitted'
+        required: false
+        type: string
+      target_commitish:
+        description: 'Branch or commit used when resolving the release notes'
+        required: false
+        default: main
+        type: string
+
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Existing release tag (for example, v1.2.3)'
+        required: true
+        type: string
+      previous_tag_name:
+        description: 'Optional previous tag; GitHub selects it when omitted'
+        required: false
+        type: string
+      target_commitish:
+        description: 'Branch or commit used when resolving the release notes'
+        required: false
+        default: main
+        type: string
+
+concurrency:
+  group: generate-release-note-${{ github.repository }}-${{ inputs.tag_name }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  generate-release-note:
+    name: Update release notes
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate inputs
+        shell: bash
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+          PREVIOUS_TAG_NAME: ${{ inputs.previous_tag_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "tag_name must be a version tag such as v1.2.3 or v1.2.3-rc.1" >&2
+            exit 1
+          fi
+
+          if [[ -n "$PREVIOUS_TAG_NAME" && ! "$PREVIOUS_TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "previous_tag_name must be a version tag such as v1.2.2 or v1.2.2-rc.1" >&2
+            exit 1
+          fi
+
+      - name: Generate notes and update the existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          PREVIOUS_TAG_NAME: ${{ inputs.previous_tag_name }}
+          TARGET_COMMITISH: ${{ inputs.target_commitish }}
+        run: |
+          set -euo pipefail
+
+          release_json="$(gh api "repos/$REPOSITORY/releases/tags/$TAG_NAME")"
+          release_id="$(jq -r '.id' <<<"$release_json")"
+          release_url="$(jq -r '.html_url' <<<"$release_json")"
+
+          request_payload="$(jq -n \
+            --arg tag_name "$TAG_NAME" \
+            --arg previous_tag_name "$PREVIOUS_TAG_NAME" \
+            --arg target_commitish "$TARGET_COMMITISH" \
+            --arg configuration_file_path '.github/release.yml' \
+            '{tag_name: $tag_name}
+              + (if $previous_tag_name == "" then {} else {previous_tag_name: $previous_tag_name} end)
+              + (if $target_commitish == "" then {} else {target_commitish: $target_commitish} end)
+              + {configuration_file_path: $configuration_file_path}')"
+
+          generated_json="$(printf '%s' "$request_payload" | gh api \
+            --method POST \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "repos/$REPOSITORY/releases/generate-notes" \
+            --input -)"
+
+          generated_body="$(jq -r '.body // ""' <<<"$generated_json")"
+          previous_tag="$(jq -r '.previous_tag_name // empty' <<<"$generated_json")"
+
+          if [[ -n "$previous_tag" && "$generated_body" != *"Full Changelog"* ]]; then
+            compare_url="https://github.com/$REPOSITORY/compare/$previous_tag...$TAG_NAME"
+            generated_body="${generated_body}"$'\n\n'"**Full Changelog**: $compare_url"
+          fi
+
+          release_payload="$(jq -n --arg body "$generated_body" '{body: $body}')"
+          printf '%s' "$release_payload" | gh api \
+            --method PATCH \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "repos/$REPOSITORY/releases/$release_id" \
+            --input - >/dev/null
+
+          {
+            echo "### Release notes updated"
+            echo "- Release: [$TAG_NAME]($release_url)"
+            if [[ -n "$previous_tag" ]]; then
+              echo "- Previous tag: $previous_tag"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
