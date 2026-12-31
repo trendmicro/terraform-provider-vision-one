@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_communication_configuration Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages a Cloud Risk Management Communication Configuration.
   Exactly one channel configuration must be specified: email_configuration, sms_configuration, ms_teams_configuration, slack_configuration, sns_configuration, pagerduty_configuration, webhook_configuration, jira_configuration, zendesk_configuration, or servicenow_configuration.

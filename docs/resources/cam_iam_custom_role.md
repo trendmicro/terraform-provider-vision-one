@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_iam_custom_role Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Trend Micro Vision One Cloud Account Management GCP Role Definition resource. Creates a custom GCP IAM role with the necessary permissions https://docs.trendmicro.com/en-us/documentation/article/trend-vision-one-gcp-required-granted-permissions for Trend Micro Vision One Cloud Account Management.
 ---

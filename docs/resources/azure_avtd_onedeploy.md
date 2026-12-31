@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_onedeploy Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Publishes one flex package (onedeploy) to a function app with retry. The read SAS is minted at publish time; the plan has no SAS value. Order it after the upload with depends_on.
 ---

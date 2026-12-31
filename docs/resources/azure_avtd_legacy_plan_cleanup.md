@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_legacy_plan_cleanup Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Deletes legacy shared App Service plans once the function apps on them are gone. Use it with removed { lifecycle { destroy = false } } for each old plan, so Terraform no longer deletes the plans itself (which can race the app deletes and fail with 409). Use one instance per stack: the plans are handled at the same time, so the instance holds a single Terraform parallelism slot while it waits. Runs once on create; a plan that does not exist is a no-op. Only a plan whose SKU is in allowed_sku_names is deleted.
 ---

@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_role_definition Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   A custom AVTD role definition, created or updated in place. Destroy deletes it by name.
 ---

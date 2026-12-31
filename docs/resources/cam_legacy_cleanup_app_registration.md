@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_app_registration Resource - visionone"
-subcategory: "Azure"
+subcategory: "Cloud Account Management(Azure)"
 description: |-
   Deletes legacy App Registration created by CAM Ver1 deployments. The resource automatically detects whether a legacy App Registration exists before attempting cleanup. Deleting the App Registration automatically cascades to delete the associated Service Principal and Federated Identity Credentials. Returns cleanup_status = "not_found" if no legacy resources exist.
 ---

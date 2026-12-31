@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_dspm_legacy_cleanup_region Resource - visionone"
-subcategory: "Data Security Posture Management"
+subcategory: "Data Security Posture Management(GCP)"
 description: |-
   Deletes the per-region DSPM resources created by the legacy Terraform Package Solution in a single GCP project, so a Terraform Provider deployment can reuse the same name prefix. Each instance is keyed by (project_id, region). Deletion order matches the original local-exec bash: eventarc triggers → functions / run services → schedulers → disk (snapshot first if requested) + resource policy → VMs → VPC connector → firewall rules → NAT → router → subnet → VPC → per-project IAM service account (primary project only, see is_primary_project). Returns cleanup_status = "not_found" if no matching legacy resources exist in the region.
 ---

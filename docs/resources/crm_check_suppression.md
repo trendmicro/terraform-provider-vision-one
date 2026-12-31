@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_check_suppression Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages a check suppression in Vision One Cloud Risk Management. A check suppression configures the suppressed attribute on a check. When the Terraform resource is created, the flag is set. When the Terraform resource is destroyed, the flag is removed.
 ---

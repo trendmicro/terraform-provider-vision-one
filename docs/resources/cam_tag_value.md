@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_tag_value Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Manages a GCP resource tag value. Tag values are the allowed values for a specific tag key and can be attached to GCP resources.
 ---

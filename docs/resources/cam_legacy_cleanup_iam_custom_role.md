@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_iam_custom_role Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Deletes the legacy IAM custom role (vision_one_cam_role_*) created by the Terraform Package Solution. The resource scans all project-level custom roles for the naming prefix and deletes the match. Returns cleanup_status = "not_found" if no legacy role exists.
 ---

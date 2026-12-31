@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_dspm_legacy_state_regions Data Source - visionone"
-subcategory: "Data Security Posture Management"
+subcategory: "Data Security Posture Management(GCP)"
 description: |-
   Discovers the GCP regions a legacy Terraform Package Solution deployment used, by reading gs://trendmicro-v1-{project_id}/default.tfstate. Returns an empty set when no legacy bucket or state file exists. Pair with visionone_dspm_legacy_cleanup_region to drive per-region cleanup before redeploying via the TFP path.
 ---

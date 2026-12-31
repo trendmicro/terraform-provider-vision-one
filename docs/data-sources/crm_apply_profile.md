@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_apply_profile Data Source - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Applies a Cloud Risk Management profile to one or more accounts.
 ---

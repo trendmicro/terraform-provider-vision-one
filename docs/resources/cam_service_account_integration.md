@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_service_account_integration Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Creates a GCP service account with rotating keys, custom IAM role, and multi-project role bindings for Trend Micro Vision One Cloud Account Management.
 ---

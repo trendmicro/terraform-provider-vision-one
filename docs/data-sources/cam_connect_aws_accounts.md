@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_connect_aws_accounts Data Source - visionone"
-subcategory: "AWS"
+subcategory: "Cloud Account Management(AWS)"
 description: |-
   Data source for retrieving AWS accounts from Trend Micro Vision One Cloud Account Management.
 ---

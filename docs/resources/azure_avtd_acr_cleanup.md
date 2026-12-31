@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_acr_cleanup Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Deletes the AVTD pull tokens from the location's container registries on uninstall. Non-blocking.
 ---

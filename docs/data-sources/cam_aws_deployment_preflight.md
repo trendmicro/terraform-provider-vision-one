@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_aws_deployment_preflight Data Source - visionone"
-subcategory: "AWS"
+subcategory: "Cloud Account Management(AWS)"
 description: |-
   Checks AWS deployment permissions during terraform plan without creating AWS resources.
 ---

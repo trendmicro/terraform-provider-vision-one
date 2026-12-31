@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_sync_functions Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Syncs function triggers and invokes the updater, pattern updater, and vnet watcher. Failures are recorded to a local file and never fail the apply.
 ---

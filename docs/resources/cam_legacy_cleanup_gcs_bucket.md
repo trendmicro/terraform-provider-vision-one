@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_gcs_bucket Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Cleans up the legacy GCS Terraform state bucket (trendmicro-v1-{project_id}) created by the Terraform Package Solution. Supports archive mode (labeling instead of deletion) to preserve the state file. Returns cleanup_status = "not_found" if no legacy bucket exists.
 ---
