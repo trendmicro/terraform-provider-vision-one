@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_workload_identity Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Deletes the legacy Workload Identity Pool and its OIDC provider created by the Terraform Package Solution. Scans the project for pools whose ID contains vision-one and deletes the provider first, then the pool. Returns cleanup_status = "not_found" if no matching pool exists.
 ---

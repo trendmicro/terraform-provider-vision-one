@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_download Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   One AVTD function zip downloaded from source_url to local_path. Re-runs on apply when triggers change (for example when triggers is set to timestamp()).
 ---

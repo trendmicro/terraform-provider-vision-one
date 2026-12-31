@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_account_scan_rules Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages scan rule settings for a Vision One Cloud Risk Management account.
   Scan rules are provisioned automatically when an account is onboarded. Use this resource to customize their configurations.

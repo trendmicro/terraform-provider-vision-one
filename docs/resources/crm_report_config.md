@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_report_config Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages a Cloud Risk Management report configuration for scheduled or on-demand compliance reports.
 ---

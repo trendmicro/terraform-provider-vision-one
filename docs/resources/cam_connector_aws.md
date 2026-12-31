@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_connector_aws Resource - visionone"
-subcategory: "AWS"
+subcategory: "Cloud Account Management(AWS)"
 description: |-
   Manages an AWS connector for Trend Micro Vision One CAM
 ---

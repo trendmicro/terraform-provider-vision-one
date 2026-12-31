@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_account Data Source - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Looks up a Cloud Risk Management account ID using a cloud provider account identifier.
 ---

@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_custom_role Resource - visionone"
-subcategory: "Azure"
+subcategory: "Cloud Account Management(Azure)"
 description: |-
   Deletes legacy Custom Role Definition created by CAM Ver1 deployments. The resource automatically detects whether a legacy Custom Role exists before attempting cleanup. Also deletes all associated role assignments. Returns cleanup_status = "not_found" if no legacy resources exist.
 ---

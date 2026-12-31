@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_gcp_project_migration Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Migrates an existing GCP project record in the CAM database from the legacy Terraform Package Solution to the new Terraform Provider Solution. This updates the service account key information in the DB record so that downstream apps remain connected. Migration is a one-way operation: Update and Delete are no-ops.
 ---

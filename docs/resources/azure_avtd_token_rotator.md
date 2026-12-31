@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_token_rotator Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Fires the token rotator's logic-app trigger. A failed trigger fails the apply.
 ---

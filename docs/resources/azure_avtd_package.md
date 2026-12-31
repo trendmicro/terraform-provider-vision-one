@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_package Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   An Azure AVTD function package zip: downloaded from S3 (optional), uploaded to blob storage with retries.
 ---

@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_connector_gcp Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Manages a GCP connector for Trend Micro Vision One CAM
 ---

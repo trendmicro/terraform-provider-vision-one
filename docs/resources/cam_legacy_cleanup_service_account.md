@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_service_account Resource - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Deletes the legacy GCP service account (vision-one-service-account) and all its keys, as created by the Terraform Package Solution. Returns cleanup_status = "not_found" if the service account does not exist.
 ---

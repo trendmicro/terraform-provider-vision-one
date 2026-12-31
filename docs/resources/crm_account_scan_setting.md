@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_account_scan_setting Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages scan settings for a Cloud Risk Management account.
   Account scan settings control how and when cloud posture scans are performed. These settings are automatically created when an account is added and can be updated to customize scan behavior.

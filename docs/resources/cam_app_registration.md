@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_app_registration Resource - visionone"
-subcategory: "Azure"
+subcategory: "Cloud Account Management(Azure)"
 description: |-
   Trend Micro Vision One CAM Azure App Registration resource
 ---

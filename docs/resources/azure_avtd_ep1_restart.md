@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_ep1_restart Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Restarts an EP1 function app after its package changes. A failed restart is a warning, not an error.
 ---

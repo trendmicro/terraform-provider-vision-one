@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_legacy_cleanup_resource_group Resource - visionone"
-subcategory: "Azure"
+subcategory: "Cloud Account Management(Azure)"
 description: |-
   Deletes or archives legacy Resource Group created by CAM Ver1 deployments. The resource automatically detects whether a legacy Resource Group exists before attempting cleanup. Supports archive mode (tagging instead of deletion) to preserve Terraform state storage. Returns cleanup_status = "not_found" if no legacy resources exist.
 ---

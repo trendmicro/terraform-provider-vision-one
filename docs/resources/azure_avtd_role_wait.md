@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_azure_avtd_role_wait Resource - visionone"
-subcategory: "Azure"
+subcategory: "Agentless Vulnerability & Threat Detection(Azure)"
 description: |-
   Waits for custom roles to be visible, then proceeds after the bound (about 5 minutes). Never fails the apply for an invisible role; it records a warning.
 ---

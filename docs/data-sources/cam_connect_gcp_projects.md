@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_cam_connected_gcp_projects Data Source - visionone"
-subcategory: "GCP"
+subcategory: "Cloud Account Management(GCP)"
 description: |-
   Data source for retrieving GCP projects from Trend Micro Vision One Cloud Account Management.
 ---

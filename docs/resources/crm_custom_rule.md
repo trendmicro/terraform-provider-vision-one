@@ -1,6 +1,6 @@
 ---
 page_title: "visionone_crm_custom_rule Resource - visionone"
-subcategory: "Cloud Risk Management"
+subcategory: "Cloud Risk Management(Platform)"
 description: |-
   Manages a Cloud Risk Management custom rule.
 ---
